@@ -1,0 +1,90 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev ca-certificates
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-analyst-api ./cmd/analyst-api
+
+FROM gcr.io/distroless/static-debian12:nonroot
+# ca-certificates needed for upstream TLS to Python AI service, Vault, and Maxar
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /out/sentinel-analyst-api /sentinel-analyst-api
+
+# ── Ports ─────────────────────────────────────────────────────────────────────
+EXPOSE 8080/tcp 9090/tcp
+
+# ── Runtime defaults (non-secret) ────────────────────────────────────────────
+ENV ANALYST_API_PORT=8080
+ENV PYTHON_AI_URL=http://sentinel-face-recognition:8000
+
+# ── Maxar / Vantor Hub ARGs ──────────────────────────────────────────────────
+# Build-time ARGs (overridable via `--build-arg`; prefer runtime env below).
+# NEVER hardcode real credentials in ARGs — they appear in `docker history`.
+ARG MAXAR_BASE_URL=https://api.maxar.com
+ARG MAXAR_TOKEN_URL=https://api.maxar.com/auth/v1/token
+ARG MAXAR_CONNECT_ID=sentinel-connector
+ARG MAXAR_AUTH_MODE_PREFERRED=bearer
+ARG MAXAR_VAULT_PATH=secret/data/sentinel/third-party/maxar
+ARG MAXAR_CACHE_TTL_SECONDS=3600
+
+ARG S3_ENDPOINT=minio.sentinel.svc.cluster.local:9000
+ARG S3_REGION=us-east-1
+ARG S3_USE_SSL=false
+ARG S3_FORCE_PATH_STYLE=true
+ARG S3_BUCKET_GEOTIFF_RAW=sentinel-geotiff-raw
+ARG S3_BUCKET_RAW_FRAMES=sentinel-raw-frames
+ARG S3_BUCKET_MODELS=sentinel-models
+
+ARG VAULT_ADDR=http://vault:8200
+ARG JWT_ALGORITHM=HS256
+ARG ALLOWED_ORIGINS=https://sentinel.sovereign.ng
+ARG SENTINEL_ZONE=zone-alpha
+
+# ── Runtime ENV propagation (sourced from k8s ConfigMap/Secrets at runtime) ──
+# Values declared here are DEFAULTS only; real values come from the k8s
+# sentinel-secrets Secret and sentinel-config ConfigMap via envFrom+env.
+ENV MAXAR_BASE_URL=${MAXAR_BASE_URL} \
+    MAXAR_TOKEN_URL=${MAXAR_TOKEN_URL} \
+    MAXAR_CONNECT_ID=${MAXAR_CONNECT_ID} \
+    MAXAR_AUTH_MODE_PREFERRED=${MAXAR_AUTH_MODE_PREFERRED} \
+    MAXAR_VAULT_PATH=${MAXAR_VAULT_PATH} \
+    MAXAR_CACHE_TTL_SECONDS=${MAXAR_CACHE_TTL_SECONDS} \
+    S3_ENDPOINT=${S3_ENDPOINT} \
+    S3_REGION=${S3_REGION} \
+    S3_USE_SSL=${S3_USE_SSL} \
+    S3_FORCE_PATH_STYLE=${S3_FORCE_PATH_STYLE} \
+    S3_BUCKET_GEOTIFF_RAW=${S3_BUCKET_GEOTIFF_RAW} \
+    S3_BUCKET_RAW_FRAMES=${S3_BUCKET_RAW_FRAMES} \
+    S3_BUCKET_MODELS=${S3_BUCKET_MODELS} \
+    VAULT_ADDR=${VAULT_ADDR} \
+    JWT_ALGORITHM=${JWT_ALGORITHM} \
+    ALLOWED_ORIGINS=${ALLOWED_ORIGINS} \
+    SENTINEL_ZONE=${SENTINEL_ZONE}
+
+# The following MAXAR / S3 / JWT secrets are intentionally NOT given defaults.
+# They MUST be injected at runtime via k8s secretKeyRef or Vault Agent Injector.
+# Build-time --build-arg is explicitly NOT supported for these values to
+# prevent credentials from leaking into `docker history` or image layers.
+#   MAXAR_USERNAME  (OAuth2 Password Flow — bearer token preferred)
+#   MAXAR_PASSWORD  (OAuth2 Password Flow)
+#   MAXAR_API_KEY   (API key fallback if bearer is unavailable)
+#   MAXAR_WEBHOOK_SECRET  (HMAC-SHA256 of monitoring/order webhook bodies)
+#   JWT_SECRET_KEY        (HMAC-SHA256 signing key for analyst-api JWT/ABAC)
+#   S3_ACCESS_KEY_ID      (MinIO/S3 access key)
+#   S3_SECRET_ACCESS_KEY  (MinIO/S3 secret key)
+#   MINIO_ROOT_USER / MINIO_ROOT_PASSWORD  (MinIO bootstrap only)
+#   VAULT_TOKEN           (Vault Agent Injector / sidecar)
+
+ENTRYPOINT ["/sentinel-analyst-api"]
+CMD ["-listen", ":8080"]
+LABEL org.opencontainers.image.title="sentinel-analyst-api" \
+      org.opencontainers.image.description="SENTINEL Analyst API Gateway - reverse proxy, CORS, circuit breaker, OPA sidecar integration, case management, Maxar streaming/ordering/tasking/monitoring surfaces, GeoTIFF→MinIO→Trillian evidence-ledger pipeline" \
+      org.opencontainers.image.vendor="survetic" \
+      org.opencontainers.image.source="https://github.com/survetic/sentinel" \
+      org.opencontainers.image.authors="sentinel-eng@survetic.local" \
+      org.opencontainers.image.documentation="https://sentinel-docs.survetic.local/analyst-api.html" \
+      org.opencontainers.image.licenses="Proprietary" \
+      org.opencontainers.image.base.name="gcr.io/distroless/static-debian12:nonroot" \
+      org.opencontainers.image.variant="maxar-integrated" \
+      com.survetic.sentinel.integrations="maxar-vantor-hub,minio,trillian,opa,vault-kv-v2"

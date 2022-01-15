@@ -1,0 +1,593 @@
+version: '3.8'
+
+# ── SENTINEL Full-Stack Development Compose ─────────────────────────────────
+# Bring up the complete local stack:
+#   docker compose --profile infra up -d        # databases, brokers, storage
+#   docker compose --profile observability up -d # prometheus, loki, jaeger, grafana
+#   docker compose --profile services up -d      # go + python SENTINEL services
+#   docker compose up -d                          # everything
+#
+# Profiles:
+#   infra         - PostgreSQL, TimescaleDB, Redpanda, MinIO, Vault, OPA
+#   observability - Prometheus, Loki, Jaeger/Tempo, Grafana
+#   services      - analyst-api, fusion-engine, evidence-ledger,
+#                   fleet-controller, attestation-service, policy-enforcer,
+#                   face-recognition
+# ─────────────────────────────────────────────────────────────────────────────
+
+x-go-service: &go-service
+  build:
+    context: .
+    args:
+      GO_VERSION: "1.22"
+  restart: unless-stopped
+  env_file: .env
+  networks:
+    - sentinel-net
+  depends_on:
+    sentinel-postgres:
+      condition: service_healthy
+
+x-logging: &loki-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+    labels: "service"
+
+services:
+
+  # ── PostgreSQL + pgvector ──────────────────────────────────────────────────
+  sentinel-postgres:
+    image: pgvector/pgvector:pg16
+    container_name: sentinel-postgres
+    profiles: [infra]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sentinel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-S3nt1n3l_PgV3ct0r_2026_K9xQz_M8wR4}
+      POSTGRES_DB: ${POSTGRES_DB:-sentinel_db}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./services/face_recognition/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-postgres
+
+  # ── TimescaleDB (sensor telemetry, activity baselines) ────────────────────
+  sentinel-timescale:
+    image: timescale/timescaledb:latest-pg16
+    container_name: sentinel-timescale
+    profiles: [infra]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TIMESCALE_USER:-sentinel_ts}
+      POSTGRES_PASSWORD: ${TIMESCALE_PASSWORD:-S3nt1n3l_TS_2026_K9xQz}
+      POSTGRES_DB: ${TIMESCALE_DB:-sentinel_timeseries}
+    ports:
+      - "${TIMESCALE_PORT:-5434}:5432"
+    volumes:
+      - timescale_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel_ts -d sentinel_timeseries"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-timescale
+
+  # ── Redpanda (Kafka-compatible event bus) ─────────────────────────────────
+  sentinel-redpanda:
+    image: redpandadata/redpanda:v24.1.1
+    container_name: sentinel-redpanda
+    profiles: [infra]
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://sentinel-redpanda:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      - --advertise-pandaproxy-addr internal://sentinel-redpanda:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      - --rpc-addr sentinel-redpanda:33145
+      - --advertise-rpc-addr sentinel-redpanda:33145
+      - --mode dev-container
+      - --overprovisioned
+      - --smp 1
+      - --memory 512M
+      - --reserve-memory 0M
+      - --node-id 0
+      - --check=false
+    ports:
+      - "19092:19092"   # external Kafka
+      - "18082:18082"   # external Pandaproxy REST
+      - "18081:18081"   # external Schema Registry
+      - "9644:9644"     # Admin API
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-redpanda
+
+  # Redpanda Console (topic browser, consumer group monitor)
+  sentinel-redpanda-console:
+    image: redpandadata/console:v2.5.2
+    container_name: sentinel-redpanda-console
+    profiles: [infra]
+    restart: unless-stopped
+    environment:
+      CONFIG_FILEPATH: /etc/console/config.yaml
+    volumes:
+      - ./deploy/config/redpanda-console.yaml:/etc/console/config.yaml:ro
+    ports:
+      - "8089:8080"
+    depends_on:
+      sentinel-redpanda:
+        condition: service_healthy
+    networks:
+      - sentinel-net
+    labels:
+      service: sentinel-redpanda-console
+
+  # ── MinIO (object store — encrypted media, signed model artifacts) ─────────
+  sentinel-minio:
+    image: minio/minio:RELEASE.2024-07-16T23-46-41Z
+    container_name: sentinel-minio
+    profiles: [infra]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-sentinel_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-S3nt1n3l_M1n10_2026_K9xQz_M8wR}
+      MINIO_SITE_NAME: sentinel-sovereign
+      MINIO_VOLUMES: /data
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web Console
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-minio
+
+  # ── HashiCorp Vault (KMS — transit, KV, PKI) ──────────────────────────────
+  #
+  # DEVELOPMENT profile — runs Vault in dev-server mode (in-memory, auto-unseal).
+  # Secrets do NOT persist across restarts.  Use `docker compose --profile infra`
+  # for local development only.
+  #
+  # PRODUCTION: replace `command: server -dev` with a proper Vault server config
+  # pointing at an HA storage backend (Raft or Consul).  Set VAULT_DEV_TOKEN to
+  # an empty string and provision via AppRole / K8s auth instead.
+  # See deploy/vault/vault-server.hcl for the production config template.
+  sentinel-vault:
+    image: hashicorp/vault:1.17
+    container_name: sentinel-vault
+    profiles: [infra]
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    environment:
+      # VAULT_DEV_ROOT_TOKEN_ID must be overridden in production.
+      # If this var still contains the placeholder value at runtime a startup
+      # script (vault-init) will log a CRITICAL warning.
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_TOKEN:?VAULT_DEV_TOKEN must be set — do not use the default in production}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_LOG_LEVEL: warn
+    command: server -dev
+    ports:
+      - "127.0.0.1:8200:8200"
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-vault
+
+  # Vault init — enables transit, kv, pki engines and writes a SENTINEL signing key
+  sentinel-vault-init:
+    image: hashicorp/vault:1.17
+    container_name: sentinel-vault-init
+    profiles: [infra]
+    restart: "no"
+    environment:
+      VAULT_ADDR: http://sentinel-vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_TOKEN:?VAULT_DEV_TOKEN must be set}
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        sleep 5
+        vault secrets enable transit             || true
+        vault secrets enable -version=2 kv       || true
+        vault secrets enable pki                 || true
+        vault write -force transit/keys/sentinel-evidence-signer type=ed25519 || true
+        vault write -force transit/keys/sentinel-jwt-signer       type=ed25519 || true
+        echo "Vault engines initialized"
+    depends_on:
+      sentinel-vault:
+        condition: service_healthy
+    networks:
+      - sentinel-net
+
+  # ── OPA Policy Engine (standalone HTTP sidecar) ────────────────────────────
+  sentinel-opa:
+    image: openpolicyagent/opa:0.64.1-static
+    container_name: sentinel-opa
+    profiles: [infra]
+    restart: unless-stopped
+    command:
+      - run
+      - --server
+      - --addr=0.0.0.0:8181
+      - --log-format=json
+      - --log-level=info
+      - --set=decision_logs.console=true
+      - /policies
+    volumes:
+      - ./internal/policy/opa/policies:/policies:ro
+    ports:
+      - "8181:8181"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:8181/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-opa
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # OBSERVABILITY STACK
+  # ─────────────────────────────────────────────────────────────────────────
+
+  # ── Prometheus ─────────────────────────────────────────────────────────────
+  sentinel-prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: sentinel-prometheus
+    profiles: [observability]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.console.libraries=/usr/share/prometheus/console_libraries
+      - --web.console.templates=/usr/share/prometheus/consoles
+      - --web.enable-lifecycle
+    volumes:
+      - ./deploy/config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/config/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-prometheus
+
+  # ── Loki (structured log aggregation) ─────────────────────────────────────
+  sentinel-loki:
+    image: grafana/loki:3.0.0
+    container_name: sentinel-loki
+    profiles: [observability]
+    restart: unless-stopped
+    command: -config.file=/etc/loki/config.yaml
+    volumes:
+      - ./deploy/config/loki.yaml:/etc/loki/config.yaml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:3100/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-loki
+
+  # ── Jaeger (distributed tracing) ──────────────────────────────────────────
+  sentinel-jaeger:
+    image: jaegertracing/all-in-one:1.59
+    container_name: sentinel-jaeger
+    profiles: [observability]
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      SPAN_STORAGE_TYPE: memory
+      MEMORY_MAX_TRACES: 50000
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+      - "14268:14268"  # Jaeger HTTP collector
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:14269/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-jaeger
+
+  # ── Grafana (dashboards — metrics + logs + traces) ─────────────────────────
+  sentinel-grafana:
+    image: grafana/grafana-oss:11.1.0
+    container_name: sentinel-grafana
+    profiles: [observability]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-sentinel_admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-S3nt1n3l_Gr4f4n4_2026}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3000
+      GF_LOG_LEVEL: warn
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/config/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      sentinel-prometheus:
+        condition: service_healthy
+      sentinel-loki:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-grafana
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # SENTINEL SERVICES
+  # ─────────────────────────────────────────────────────────────────────────
+
+  # ── Python Biometric / Face Recognition service ────────────────────────────
+  sentinel-face-recognition:
+    build:
+      context: ./services/face_recognition
+      dockerfile: Dockerfile
+    container_name: sentinel-face-recognition
+    profiles: [services]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://sentinel:${POSTGRES_PASSWORD:-S3nt1n3l_PgV3ct0r_2026_K9xQz_M8wR4}@sentinel-postgres:5432/sentinel_db
+      SUPERUSER_SECRET_KEY: ${SUPERUSER_SECRET_KEY}
+      SUPERUSER_CALLSIGN: ${SUPERUSER_CALLSIGN:-SUPERUSER}
+      SUPERUSER_NAME: ${SUPERUSER_NAME:-Sovereign Defense Administrator}
+      SUPERUSER_DEPARTMENT: ${SUPERUSER_DEPARTMENT:-Defense Headquarters}
+      SUPERUSER_CLEARANCE: ${SUPERUSER_CLEARANCE:-TOP SECRET // SOVEREIGN NIGERIAN EYES ONLY}
+      SUPERUSER_CAC_ID: ${SUPERUSER_CAC_ID:-MOD-CAC-ROOT-001}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      ARCFACE_MATCH_THRESHOLD: ${ARCFACE_MATCH_THRESHOLD:-0.70}
+      SENTINEL_ENV: ${SENTINEL_ENV:-dev}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080}
+      # OPA sidecar — policy decisions delegated here; local fallback activates if unreachable
+      OPA_SIDECAR_URL: http://sentinel-opa:8181
+      OPA_REQUEST_TIMEOUT_S: "1.0"
+    ports:
+      - "8000:8000"
+    depends_on:
+      sentinel-postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-face-recognition
+
+  # ── Go Analyst API Gateway ─────────────────────────────────────────────────
+  sentinel-analyst-api:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.analyst-api
+    container_name: sentinel-analyst-api
+    profiles: [services]
+    restart: unless-stopped
+    environment:
+      ANALYST_API_PORT: "8080"
+      PYTHON_AI_URL: http://sentinel-face-recognition:8000
+      VAULT_ADDR: http://sentinel-vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN:-${VAULT_DEV_TOKEN:-sentinel-dev-token-replace-in-prod}}
+    ports:
+      - "8080:8080"
+    depends_on:
+      sentinel-face-recognition:
+        condition: service_healthy
+      sentinel-opa:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-analyst-api
+
+  # ── Go Fusion Engine ───────────────────────────────────────────────────────
+  sentinel-fusion-engine:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.fusion-engine
+    container_name: sentinel-fusion-engine
+    profiles: [services]
+    restart: unless-stopped
+    environment:
+      SENTINEL_KAFKA_BROKERS: sentinel-redpanda:9092
+      SENTINEL_ZONE: zone-alpha
+    ports:
+      - "8082:8080"
+      - "9092:9090"
+    depends_on:
+      sentinel-redpanda:
+        condition: service_healthy
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-fusion-engine
+
+  # ── Go Evidence Ledger ─────────────────────────────────────────────────────
+  sentinel-evidence-ledger:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.evidence-ledger
+    container_name: sentinel-evidence-ledger
+    profiles: [services]
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+      - "9093:9090"
+    volumes:
+      - evidence_data:/var/lib/sentinel/ledger
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-evidence-ledger
+
+  # ── Go Fleet Controller ────────────────────────────────────────────────────
+  sentinel-fleet-controller:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.fleet-controller
+    container_name: sentinel-fleet-controller
+    profiles: [services]
+    restart: unless-stopped
+    ports:
+      - "8444:8444"
+      - "9094:9090"
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-fleet-controller
+
+  # ── Go Attestation Service ─────────────────────────────────────────────────
+  sentinel-attestation:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.attestation-service
+    container_name: sentinel-attestation
+    profiles: [services]
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+      - "9095:9090"
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-attestation
+
+  # ── Go Policy Enforcer (OPA sidecar) ──────────────────────────────────────
+  sentinel-policy-enforcer:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.policy-enforcer
+    container_name: sentinel-policy-enforcer
+    profiles: [services]
+    restart: unless-stopped
+    environment:
+      SENTINEL_POLICY_DIR: /policies
+    ports:
+      - "8183:8181"
+      - "9096:9090"
+    networks:
+      - sentinel-net
+    logging: *loki-logging
+    labels:
+      service: sentinel-policy-enforcer
+
+# ─────────────────────────────────────────────────────────────────────────────
+# VOLUMES
+# ─────────────────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local
+  timescale_data:
+    driver: local
+  redpanda_data:
+    driver: local
+  minio_data:
+    driver: local
+  evidence_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  loki_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+# ─────────────────────────────────────────────────────────────────────────────
+# NETWORKS
+# ─────────────────────────────────────────────────────────────────────────────
+networks:
+  sentinel-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

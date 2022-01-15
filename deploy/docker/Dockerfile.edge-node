@@ -1,0 +1,24 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev linux-headers
+WORKDIR /src
+COPY go.mod ./
+COPY go.sum* ./
+RUN go mod download || true
+COPY . .
+RUN make build
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates tini dm-crypt cryptsetup curl
+RUN addgroup -g 10001 sentinel && adduser -u 10000 -G sentinel -s /sbin/nologin -D sentinel
+COPY --from=builder /src/bin/sentinel-edge-node /usr/local/bin/sentinel-edge-node
+USER sentinel
+EXPOSE 8443/tcp 50051/tcp 9090/tcp
+ENV SENTINEL_CONFIG_DIR=/etc/sentinel
+ENV SENTINEL_DATA_DIR=/var/lib/sentinel
+ENV SENTINEL_EDGE_ID=
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/sentinel-edge-node"]
+CMD ["--config", "/etc/sentinel/config.yaml"]
+LABEL org.opencontainers.image.title="sentinel-edge-node" \
+      org.opencontainers.image.description="SENTINEL Edge Node - inference, signed queue, hash chain, store-and-forward" \
+      org.opencontainers.image.vendor="survetic" \
+      org.opencontainers.image.source="https://github.com/survetic/sentinel"

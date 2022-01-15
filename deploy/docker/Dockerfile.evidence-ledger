@@ -1,0 +1,15 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-evidence-ledger ./cmd/evidence-ledger
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/sentinel-evidence-ledger /sentinel-evidence-ledger
+EXPOSE 8090/tcp 9090/tcp
+VOLUME ["/var/lib/sentinel/ledger"]
+ENTRYPOINT ["/sentinel-evidence-ledger"]
+LABEL org.opencontainers.image.title="sentinel-evidence-ledger" \
+      org.opencontainers.image.description="SENTINEL Evidence Ledger - Trillian-backed append-only Merkle log for cryptographic evidence chain"

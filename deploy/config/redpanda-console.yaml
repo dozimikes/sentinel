@@ -1,0 +1,24 @@
+kafka:
+  brokers:
+    - sentinel-redpanda:9092
+  schemaRegistry:
+    enabled: true
+    urls:
+      - http://sentinel-redpanda:8081
+
+redpanda:
+  adminApi:
+    enabled: true
+    urls:
+      - http://sentinel-redpanda:9644
+
+connect:
+  enabled: false
+
+server:
+  listenPort: 8080
+
+# Topic display configuration
+console:
+  topicDocumentation:
+    enabled: false

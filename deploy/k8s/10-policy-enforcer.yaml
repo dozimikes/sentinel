@@ -1,0 +1,127 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policy-enforcer
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: policy-enforcer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: policy-enforcer
+  template:
+    metadata:
+      labels:
+        app: policy-enforcer
+        app.kubernetes.io/component: policy-enforcer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: policy-enforcer
+          image: sentinel/policy-enforcer:latest
+          imagePullPolicy: IfNotPresent
+          args: ["-listen", ":8181"]
+          ports:
+            - name: http
+              containerPort: 8181
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sentinel-config
+          env:
+            - name: SENTINEL_POLICY_DIR
+              value: /policies
+          volumeMounts:
+            - name: opa-policies
+              mountPath: /policies
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8181
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8181
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: opa-policies
+          configMap:
+            name: sentinel-opa-policies
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: policy-enforcer
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: policy-enforcer
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: policy-enforcer
+spec:
+  selector:
+    app: policy-enforcer
+  ports:
+    - name: http
+      port: 8181
+      targetPort: 8181
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: policy-enforcer-ingress
+  namespace: sentinel
+spec:
+  podSelector:
+    matchLabels:
+      app: policy-enforcer
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}   # any pod in the namespace may call OPA
+      ports:
+        - port: 8181
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP

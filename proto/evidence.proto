@@ -1,0 +1,86 @@
+syntax = "proto3";
+
+package sentinel.evidence.v1;
+
+option go_package = "github.com/survetic/sentinel/pkg/evidence;evidence";
+
+import "common.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/any.proto";
+
+enum SensorType {
+  SENSOR_TYPE_UNSPECIFIED = 0;
+  SENSOR_TYPE_EO_IR = 1;
+  SENSOR_TYPE_RADAR = 2;
+  SENSOR_TYPE_ACOUSTIC = 3;
+  SENSOR_TYPE_SEISMIC = 4;
+  SENSOR_TYPE_ENVIRONMENTAL = 5;
+  SENSOR_TYPE_CCTV_LEGACY = 6;
+}
+
+message Detection {
+  string detection_id = 1;
+  sentinel.common.v1.Provenance provenance = 2;
+  SensorType sensor_type = 3;
+  sentinel.common.v1.GeoPoint location = 4;
+  double bearing_deg = 5;
+  double range_meters = 6;
+  repeated ClassifiedEntity entities = 7;
+  bytes frame_oid = 8;
+  sentinel.common.v1.Uncertainty uncertainty = 9;
+}
+
+message ClassifiedEntity {
+  string entity_id = 1;
+  string entity_class = 2;
+  repeated ClassCandidate candidates = 3;
+  sentinel.common.v1.GeoPoint centroid = 4;
+  map<string, bytes> features = 5;
+  sentinel.common.v1.Uncertainty uncertainty = 6;
+}
+
+message ClassCandidate {
+  string class_name = 1;
+  double score = 2;
+}
+
+message TrackUpdate {
+  string track_id = 1;
+  string detection_id = 2;
+  sentinel.common.v1.Provenance provenance = 3;
+  sentinel.common.v1.GeoPoint position = 4;
+  double velocity_mps = 5;
+  double heading_deg = 6;
+  repeated string entity_ids = 7;
+  sentinel.common.v1.Uncertainty uncertainty = 8;
+}
+
+message EvidenceEnvelope {
+  string evidence_id = 1;
+  uint64 sequence = 2;
+  bytes prev_hash = 3;
+  google.protobuf.Timestamp captured_at = 4;
+  google.protobuf.Timestamp signed_at = 5;
+  string device_id = 6;
+  sentinel.common.v1.Provenance provenance = 7;
+  google.protobuf.Any payload = 8;
+  sentinel.common.v1.HashRef payload_hash = 9;
+  repeated sentinel.common.v1.Signature signatures = 10;
+}
+
+message HashChainCheckpoint {
+  string device_id = 1;
+  uint64 last_sequence = 2;
+  bytes last_hash = 3;
+  uint64 entry_count = 4;
+  google.protobuf.Timestamp checkpoint_at = 5;
+  sentinel.common.v1.Signature signature = 6;
+}
+
+message LedgerInclusionProof {
+  uint64 leaf_index = 1;
+  uint64 tree_size = 2;
+  repeated bytes audit_path = 3;
+  bytes root_hash = 4;
+  bytes signed_tree_head = 5;
+}

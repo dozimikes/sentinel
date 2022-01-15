@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinel-config
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: config
+data:
+  # ── Service endpoints ──────────────────────────────────────────────────────
+  ANALYST_API_PORT: "8080"
+  PYTHON_AI_PORT: "8000"
+  GEO_ANALYST_PORT: "8091"
+  FUSION_ENGINE_PORT: "8080"
+  EVIDENCE_LEDGER_PORT: "8090"
+  FLEET_CONTROLLER_PORT: "8444"
+  ATTESTATION_SERVICE_PORT: "8888"
+  POLICY_ENFORCER_PORT: "8181"
+
+  # ── Internal service URLs (in-cluster DNS) ─────────────────────────────────
+  PYTHON_AI_URL: "http://face-recognition:8000"
+  GEO_ANALYST_URL: "http://geo-analyst:8091"
+  VAULT_ADDR: "http://vault:8200"
+  KAFKA_BROKERS: "redpanda:9092"
+
+  # ── Maxar Vantor Hub (non-secret config) ───────────────────────────────────
+  MAXAR_BASE_URL: "https://api.maxar.com"
+  MAXAR_TOKEN_URL: "https://api.maxar.com/auth/v1/token"
+  MAXAR_CONNECT_ID: "sentinel-sovereign-connector"
+  MAXAR_AUTH_MODE_PREFERRED: "bearer"
+  MAXAR_VAULT_PATH: "secret/data/sentinel/third-party/maxar"
+  MAXAR_VAULT_MOUNT: "secret"
+  MAXAR_CACHE_TTL_SECONDS: "3600"
+  MAXAR_DEFAULT_COLLECTIONS: "archive,vivid,changemonitor"
+
+  # ── S3 / MinIO object store (non-secret) ───────────────────────────────────
+  S3_ENDPOINT: "minio.sentinel.svc.cluster.local:9000"
+  S3_REGION: "us-east-1"
+  S3_USE_SSL: "false"
+  S3_FORCE_PATH_STYLE: "true"
+  S3_TLS_SKIP_VERIFY: "true"
+  S3_BUCKET_GEOTIFF_RAW: "sentinel-geotiff-raw"
+  S3_BUCKET_RAW_FRAMES: "sentinel-raw-frames"
+  S3_BUCKET_MODELS: "sentinel-models"
+
+  # ── Biometric calibration ──────────────────────────────────────────────────
+  ARCFACE_MATCH_THRESHOLD: "0.70"
+  SENTINEL_ENV: "prod"
+
+  # ── OPA policy directory ───────────────────────────────────────────────────
+  SENTINEL_POLICY_DIR: "/policies"
+
+  # ── Edge node defaults ─────────────────────────────────────────────────────
+  SENTINEL_ZONE: "zone-alpha"
+  SENTINEL_DATA_DIR: "/var/lib/sentinel"
+
+  # ── CORS ───────────────────────────────────────────────────────────────────
+  ALLOWED_ORIGINS: "https://sentinel.sovereign.ng"
+
+  # ── OpenTelemetry Tracing (Call Tracing for Military Demo) ─────────────────
+  OTEL_EXPORTER_OTLP_ENDPOINT: "sentinel-jaeger:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "grpc"
+  OTEL_EXPORTER_OTLP_INSECURE: "true"
+  OTEL_TRACES_SAMPLER: "parentbased_traceidratio"
+  OTEL_TRACES_SAMPLER_ARG: "1.0"
+  OTEL_RESOURCE_ATTRIBUTES: "sentinel.deployment=sovereign,sentinel.classification=SECRET"
+  JAEGER_HOST: "sentinel-jaeger"
+  JAEGER_UI_URL: "https://sentinel.sovereign.ng/jaeger"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sentinel-opa-policies
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: policy
+# Rego policies are injected via kustomize secretGenerator or CI pipeline.
+# This ConfigMap is a placeholder — replace data values with actual policy
+# content or mount via a projected volume from a Secret.
+data:
+  authz.rego: |
+    # Loaded from internal/policy/opa/policies/authz.rego at build time.
+    # Replace this placeholder with the actual policy content during deployment.
+    package sentinel.authz
+    default allow = false
+  time_window.rego: |
+    # Loaded from internal/policy/opa/policies/time_window.rego at build time.
+    package sentinel.time_window
+    default allow = true

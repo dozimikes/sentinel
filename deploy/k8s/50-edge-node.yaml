@@ -1,0 +1,187 @@
+# Edge nodes run as a DaemonSet on nodes labelled sentinel/role=edge-node.
+# In field deployments each physical Jetson AGX runs exactly one pod.
+# Label nodes with: kubectl label node <node-name> sentinel/role=edge-node
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: edge-node
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: edge-node
+spec:
+  selector:
+    matchLabels:
+      app: edge-node
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1    # never take all nodes offline simultaneously
+  template:
+    metadata:
+      labels:
+        app: edge-node
+        app.kubernetes.io/component: edge-node
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      nodeSelector:
+        sentinel/role: edge-node
+      tolerations:
+        - key: sentinel/edge
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      hostNetwork: false
+      hostPID: false
+      containers:
+        - name: edge-node
+          image: sentinel/edge-node:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--device-id"
+            - "$(SENTINEL_EDGE_ID)"
+            - "--zone"
+            - "$(SENTINEL_ZONE)"
+            - "--data-dir"
+            - "$(SENTINEL_DATA_DIR)"
+          ports:
+            - name: grpc
+              containerPort: 50051
+              protocol: TCP
+            - name: health
+              containerPort: 8443
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          env:
+            - name: SENTINEL_EDGE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: SENTINEL_ZONE
+              valueFrom:
+                configMapKeyRef:
+                  name: sentinel-config
+                  key: SENTINEL_ZONE
+            - name: SENTINEL_DATA_DIR
+              value: /var/lib/sentinel
+          envFrom:
+            - configMapRef:
+                name: sentinel-config
+          volumeMounts:
+            - name: edge-data
+              mountPath: /var/lib/sentinel
+            - name: tpm-device
+              mountPath: /dev/tpm0
+              readOnly: false
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+              # NVIDIA GPU for TensorRT inference (comment out if not available)
+              # nvidia.com/gpu: "1"
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+              # nvidia.com/gpu: "1"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8443
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8443
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false   # needs /var/lib/sentinel write access
+            capabilities:
+              drop: [ALL]
+              add: [NET_BIND_SERVICE]    # TPM device access
+      volumes:
+        - name: edge-data
+          hostPath:
+            path: /var/lib/sentinel
+            type: DirectoryOrCreate
+        - name: tpm-device
+          hostPath:
+            path: /dev/tpm0
+            type: CharDevice
+      terminationGracePeriodSeconds: 60   # allow evidence flush on shutdown
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-node
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: edge-node
+spec:
+  selector:
+    app: edge-node
+  clusterIP: None   # headless — each pod addressed individually
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-node-ingress
+  namespace: sentinel
+spec:
+  podSelector:
+    matchLabels:
+      app: edge-node
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fleet-controller
+      ports:
+        - port: 50051
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: evidence-ledger
+      ports:
+        - port: 8090
+    - to:
+        - podSelector:
+            matchLabels:
+              app: fusion-engine
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app: attestation-service
+      ports:
+        - port: 8888
+    - ports:
+        - port: 53
+          protocol: UDP

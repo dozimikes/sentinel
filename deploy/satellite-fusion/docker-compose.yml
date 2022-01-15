@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  # 1. PostGIS Database Cluster for Nigerian Geospatial Tracking
+  surveillance_db:
+    image: postgis/postgis:15-3.3
+    container_name: tactical_postgis_node
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: command_admin
+      POSTGRES_PASSWORD: SecretProductionPassword123
+      POSTGRES_DB: nigeria_surveillance_grid
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/001_init_postgis.sql:/docker-entrypoint-initdb.d/001_init_postgis.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U command_admin -d nigeria_surveillance_grid"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 2. Go Sensor Fusion & Ingestion Core
+  go_stream_engine:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: go_stream_core
+    restart: unless-stopped
+    depends_on:
+      surveillance_db:
+        condition: service_healthy
+    ports:
+      - "7070:7070"
+      - "8080:8080"
+    environment:
+      - DB_CONNECTION=postgres://command_admin:SecretProductionPassword123@surveillance_db:5432/nigeria_surveillance_grid?sslmode=disable
+      - PORT=7070
+      - IPC_SOCKET_PATH=/tmp/sentinel_ipc/cctv_inference.sock
+      - JWT_SECRET_KEY=NIGERIA_COMMAND_SECURE_KEY_2026_PRODUCTION
+    volumes:
+      - shared_ipc_pipe:/tmp/sentinel_ipc
+
+  # 3. Python YOLOv8 Computer Vision Inference Engine
+  ai_inference_worker:
+    build:
+      context: ./analytics
+      dockerfile: Dockerfile
+    container_name: python_yolo_worker
+    restart: unless-stopped
+    depends_on:
+      - go_stream_engine
+    environment:
+      - GO_TRIGGER_URL=http://go_stream_core:7070/api/v1/perimeter-breach
+      - IPC_SOCKET_PATH=/tmp/sentinel_ipc/cctv_inference.sock
+      - CONFIDENCE_THRESHOLD=0.75
+    volumes:
+      - shared_ipc_pipe:/tmp/sentinel_ipc
+
+volumes:
+  pgdata:
+    driver: local
+  shared_ipc_pipe:
+    driver: local

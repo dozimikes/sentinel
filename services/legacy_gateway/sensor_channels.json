@@ -1,0 +1,98 @@
+[
+  {
+    "channel_id":       "ch-temp-ext-01",
+    "sensor_id":        "LEGACY-TEMP-EXT-01",
+    "modality":         "environmental",
+    "register_type":    "input_register",
+    "start_address":    0,
+    "count":            1,
+    "scale_factor":     0.1,
+    "unit":             "°C",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-temp-int-01",
+    "sensor_id":        "LEGACY-TEMP-INT-01",
+    "modality":         "environmental",
+    "register_type":    "input_register",
+    "start_address":    2,
+    "count":            1,
+    "scale_factor":     0.1,
+    "unit":             "°C",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-humidity-01",
+    "sensor_id":        "LEGACY-HUM-01",
+    "modality":         "environmental",
+    "register_type":    "input_register",
+    "start_address":    4,
+    "count":            1,
+    "scale_factor":     0.1,
+    "unit":             "%RH",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-pressure-01",
+    "sensor_id":        "LEGACY-PRES-01",
+    "modality":         "environmental",
+    "register_type":    "input_register",
+    "start_address":    6,
+    "count":            1,
+    "scale_factor":     0.01,
+    "unit":             "bar",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-motion-zone-a",
+    "sensor_id":        "LEGACY-PIR-A",
+    "modality":         "acoustic",
+    "register_type":    "coil",
+    "start_address":    0,
+    "count":            1,
+    "scale_factor":     1.0,
+    "unit":             "bool",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-motion-zone-b",
+    "sensor_id":        "LEGACY-PIR-B",
+    "modality":         "acoustic",
+    "register_type":    "coil",
+    "start_address":    1,
+    "count":            1,
+    "scale_factor":     1.0,
+    "unit":             "bool",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-vibration-01",
+    "sensor_id":        "LEGACY-VIB-01",
+    "modality":         "seismic",
+    "register_type":    "input_register",
+    "start_address":    8,
+    "count":            2,
+    "scale_factor":     0.001,
+    "unit":             "g",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  },
+  {
+    "channel_id":       "ch-door-sensor-01",
+    "sensor_id":        "LEGACY-DOOR-01",
+    "modality":         "environmental",
+    "register_type":    "discrete_input",
+    "start_address":    0,
+    "count":            4,
+    "scale_factor":     1.0,
+    "unit":             "bool",
+    "provenance_grade": 3,
+    "calib_cert_hash":  ""
+  }
+]

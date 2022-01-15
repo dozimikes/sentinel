@@ -1,0 +1,108 @@
+groups:
+  - name: sentinel.evidence
+    interval: 30s
+    rules:
+      - alert: EvidenceRejectionRateHigh
+        expr: rate(sentinel_evidence_rejected[5m]) / (rate(sentinel_evidence_ingested[5m]) + rate(sentinel_evidence_rejected[5m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          component: evidence-chain
+        annotations:
+          summary: "Evidence rejection rate > 5%"
+          description: "More than 5% of evidence envelopes are being rejected. Possible hash-chain corruption or signing key rotation mismatch."
+
+      - alert: EvidenceQueueDepthHigh
+        expr: sentinel_queue_depth > 10000
+        for: 5m
+        labels:
+          severity: warning
+          component: edge-node
+        annotations:
+          summary: "Store-and-forward queue depth > 10,000"
+          description: "Edge node {{ $labels.device_id }} has {{ $value }} queued events. Network partition likely."
+
+  - name: sentinel.inference
+    interval: 30s
+    rules:
+      - alert: InferenceLatencyHigh
+        expr: sentinel_inference_latency_ms > 500
+        for: 3m
+        labels:
+          severity: warning
+          component: edge-inference
+        annotations:
+          summary: "Edge inference latency > 500ms"
+          description: "Device {{ $labels.device_id }} inference latency is {{ $value }}ms. Model may need quantisation or hardware acceleration."
+
+      - alert: ModelDriftDetected
+        expr: sentinel_fusion_confidence < 0.4
+        for: 10m
+        labels:
+          severity: warning
+          component: fusion-engine
+        annotations:
+          summary: "Fusion confidence below 0.40 for 10+ minutes"
+          description: "Zone {{ $labels.zone_id }} fusion confidence is {{ $value }}. Possible sensor degradation or model drift."
+
+  - name: sentinel.storage
+    interval: 60s
+    rules:
+      - alert: StorageCapacityCritical
+        expr: (1 - (node_filesystem_avail_bytes / node_filesystem_size_bytes)) > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: storage
+        annotations:
+          summary: "Filesystem > 90% full"
+          description: "Storage on {{ $labels.instance }} is {{ $value | humanizePercentage }} full. Evidence eviction policy should be reviewed."
+
+  - name: sentinel.attestation
+    interval: 60s
+    rules:
+      - alert: DeviceAttestationRed
+        expr: sentinel_attestation_verdict == 3
+        for: 0m
+        labels:
+          severity: critical
+          component: attestation
+        annotations:
+          summary: "Device attestation RED"
+          description: "Device {{ $labels.device_id }} has a RED attestation verdict. Evidence from this device is being quarantined."
+
+      - alert: DeviceTrustStateExpired
+        expr: sentinel_trust_state == 3
+        for: 5m
+        labels:
+          severity: warning
+          component: trust
+        annotations:
+          summary: "Device trust state EXPIRED"
+          description: "Device {{ $labels.device_id }} trust state has expired. Re-attestation required."
+
+  - name: sentinel.synthetic
+    interval: 30s
+    rules:
+      - alert: SyntheticProbeSLAViolation
+        expr: increase(sentinel_synthetic_sla_violation[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: observability
+        annotations:
+          summary: "Synthetic probe SLA violated"
+          description: "End-to-end synthetic probe failed to deliver within SLA budget in the last 5 minutes."
+
+  - name: sentinel.network
+    interval: 60s
+    rules:
+      - alert: EdgeNodeDisconnected
+        expr: sentinel_trust_state == 4
+        for: 2m
+        labels:
+          severity: warning
+          component: edge-node
+        annotations:
+          summary: "Edge node in DISCONNECTED state"
+          description: "Device {{ $labels.device_id }} has been in DISCONNECTED state for > 2 minutes. Store-and-forward active."

@@ -1,0 +1,36 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: sentinel-prometheus
+    access: proxy
+    url: http://sentinel-prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: "15s"
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: sentinel-jaeger
+
+  - name: Loki
+    type: loki
+    uid: sentinel-loki
+    access: proxy
+    url: http://sentinel-loki:3100
+    jsonData:
+      derivedFields:
+        - datasourceUid: sentinel-jaeger
+          matcherRegex: '"trace_id":"([^"]+)"'
+          name: TraceID
+          url: "$${__value.raw}"
+
+  - name: Jaeger
+    type: jaeger
+    uid: sentinel-jaeger
+    access: proxy
+    url: http://sentinel-jaeger:16686
+    jsonData:
+      tracesToLogs:
+        datasourceUid: sentinel-loki
+        tags: [service]

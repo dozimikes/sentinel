@@ -1,0 +1,144 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evidence-ledger
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: evidence-ledger
+spec:
+  replicas: 1   # single writer for append-only Merkle log consistency
+  selector:
+    matchLabels:
+      app: evidence-ledger
+  strategy:
+    type: Recreate   # never run two writers simultaneously
+  template:
+    metadata:
+      labels:
+        app: evidence-ledger
+        app.kubernetes.io/component: evidence-ledger
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: evidence-ledger
+          image: sentinel/evidence-ledger:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-listen"
+            - ":8090"
+            - "-data"
+            - "/var/lib/sentinel/ledger"
+          ports:
+            - name: grpc
+              containerPort: 8090
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sentinel-config
+          volumeMounts:
+            - name: ledger-data
+              mountPath: /var/lib/sentinel/ledger
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -d /var/lib/sentinel/ledger"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -d /var/lib/sentinel/ledger"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false   # ledger dir is writable
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: ledger-data
+          persistentVolumeClaim:
+            claimName: evidence-ledger-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: evidence-ledger-pvc
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: evidence-ledger
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+  storageClassName: standard
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: evidence-ledger
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: evidence-ledger
+spec:
+  selector:
+    app: evidence-ledger
+  ports:
+    - name: grpc
+      port: 8090
+      targetPort: 8090
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: evidence-ledger-ingress
+  namespace: sentinel
+spec:
+  podSelector:
+    matchLabels:
+      app: evidence-ledger
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: analyst-api
+        - podSelector:
+            matchLabels:
+              app: fusion-engine
+        - podSelector:
+            matchLabels:
+              app: edge-node
+      ports:
+        - port: 8090
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP

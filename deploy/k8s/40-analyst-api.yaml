@@ -1,0 +1,251 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analyst-api
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: analyst-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: analyst-api
+  template:
+    metadata:
+      labels:
+        app: analyst-api
+        app.kubernetes.io/component: analyst-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: analyst-api
+          image: sentinel/analyst-api:latest
+          imagePullPolicy: IfNotPresent
+          args: ["-listen", ":8080", "-python-ai", "http://face-recognition:8000"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sentinel-config
+          env:
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: VAULT_TOKEN
+                  optional: false
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: JWT_SECRET_KEY
+                  optional: false
+            # ── Maxar credentials (tiered: env vars → Vault KV v2 fallback)
+            - name: MAXAR_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: MAXAR_USERNAME
+                  optional: true
+            - name: MAXAR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: MAXAR_PASSWORD
+                  optional: true
+            - name: MAXAR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: MAXAR_API_KEY
+                  optional: true
+            - name: MAXAR_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: MAXAR_WEBHOOK_SECRET
+                  optional: true
+            # ── S3 / MinIO credentials (for GeoTIFF ingest + evidence pipeline)
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: MINIO_ROOT_USER
+                  optional: true
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: S3_ACCESS_KEY_ID
+                  optional: true
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: sentinel-secrets
+                  key: S3_SECRET_ACCESS_KEY
+                  optional: true
+            # ── Pod-info for evidence ledger chain-id metadata ──
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: analyst-api
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analyst-api
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: analyst-api
+spec:
+  selector:
+    app: analyst-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: analyst-api-pdb
+  namespace: sentinel
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: analyst-api
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: analyst-api-ingress
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: analyst-api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
+    nginx.ingress.kubernetes.io/rate-limit: "100"
+    nginx.ingress.kubernetes.io/rate-limit-window: "1m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - sentinel.sovereign.ng
+      secretName: sentinel-tls
+  rules:
+    - host: sentinel.sovereign.ng
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: analyst-api
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: analyst-api-ingress-np
+  namespace: sentinel
+spec:
+  podSelector:
+    matchLabels:
+      app: analyst-api
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: face-recognition
+      ports:
+        - port: 8000
+    - to:
+        - podSelector:
+            matchLabels:
+              app: policy-enforcer
+      ports:
+        - port: 8181
+    - to:
+        - podSelector:
+            matchLabels:
+              app: evidence-ledger
+      ports:
+        - port: 8090
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 443   # Vault HTTPS
+        - port: 8200  # Vault HTTP (dev only)
+        - port: 443   # Maxar Vantor Hub upstream API (api.maxar.com:443)
+          protocol: TCP
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: sentinel
+          ports:
+            - port: 9000  # MinIO object store
+            - port: 9001  # MinIO console

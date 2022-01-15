@@ -1,0 +1,22 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev ca-certificates
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-satellite-ingestor ./cmd/satellite-ingestor
+
+FROM gcr.io/distroless/static-debian12:nonroot
+# ca-certificates needed for STAC HTTPS endpoints
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=builder /out/sentinel-satellite-ingestor /sentinel-satellite-ingestor
+EXPOSE 9090/tcp
+ENV SENTINEL_SATELLITE_ID=NIGERIASAT-2
+ENV SENTINEL_CONSTELLATION=NASRDA_NIGERIASAT
+ENV SENTINEL_POLL_SECS=300
+ENTRYPOINT ["/sentinel-satellite-ingestor"]
+CMD ["-satellite", "NIGERIASAT-2", "-constellation", "NASRDA_NIGERIASAT", "-poll-secs", "300"]
+LABEL org.opencontainers.image.title="sentinel-satellite-ingestor" \
+      org.opencontainers.image.description="SENTINEL Satellite Ingestor - STAC API polling, NigeriaSAT orbital pass evidence, signed envelope generation" \
+      org.opencontainers.image.vendor="survetic" \
+      org.opencontainers.image.source="https://github.com/survetic/sentinel"

@@ -1,0 +1,45 @@
+[package]
+name = "sentinel-analyst-ui"
+version = "1.0.0"
+description = "SENTINEL Zero-Trust Edge Intelligence & Evidence Fabric — Analyst Command Console"
+authors = ["SENTINEL Platform Team"]
+license = "PROPRIETARY"
+repository = ""
+default-run = "sentinel-analyst-ui"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[features]
+# Production builds use custom-protocol to serve the dist/ assets via tauri://
+# `tauri dev` disables it and uses the devServer URL instead
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+tauri = { version = "1.5", features = [
+  "dialog-open",
+  "dialog-save",
+  "fs-read-file",
+  "fs-write-file",
+  "fs-exists",
+  "notification-all",
+  "os-all",
+  "shell-open",
+  "window-maximize",
+  "window-minimize",
+  "window-unmaximize",
+  "window-close",
+  "window-set-title",
+  "window-set-focus",
+  "window-start-dragging"
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "sentinel-analyst-ui"
+path = "src/main.rs"

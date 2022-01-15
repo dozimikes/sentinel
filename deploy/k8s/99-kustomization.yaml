@@ -1,0 +1,44 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: sentinel
+
+resources:
+  - 00-namespace.yaml
+  - 01-configmap.yaml
+  - 02-secrets.yaml
+  - 10-policy-enforcer.yaml
+  - 20-evidence-ledger.yaml
+  - 30-fusion-engine.yaml
+  - 40-analyst-api.yaml
+  - 50-edge-node.yaml
+  - 60-fleet-controller.yaml
+  - 70-tracing.yaml
+
+# Image tags — override for each environment:
+#   kustomize edit set image sentinel/analyst-api=registry.example.com/sentinel/analyst-api:v1.2.3
+images:
+  - name: sentinel/analyst-api
+    newTag: latest
+  - name: sentinel/fusion-engine
+    newTag: latest
+  - name: sentinel/evidence-ledger
+    newTag: latest
+  - name: sentinel/fleet-controller
+    newTag: latest
+  - name: sentinel/policy-enforcer
+    newTag: latest
+  - name: sentinel/edge-node
+    newTag: latest
+
+commonLabels:
+  app.kubernetes.io/managed-by: kustomize
+  app.kubernetes.io/part-of: sentinel
+
+# Generate a ConfigMap from the actual Rego files at deploy time:
+configMapGenerator:
+  - name: sentinel-opa-policies
+    behavior: replace
+    files:
+      - authz.rego=../../internal/policy/opa/policies/authz.rego
+      - time_window.rego=../../internal/policy/opa/policies/time_window.rego

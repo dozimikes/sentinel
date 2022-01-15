@@ -1,0 +1,84 @@
+[package]
+name        = "sentinel-edge-ingest"
+version     = "1.0.0"
+edition     = "2021"
+description = "SENTINEL Edge Ingest Service — high-throughput async sensor ingest with TPM identity, store-and-forward, hash-chain signing, and gRPC evidence forwarding"
+authors     = ["SENTINEL Platform Team"]
+
+[[bin]]
+name = "sentinel-edge-ingest"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio          = { version = "1.38", features = ["full"] }
+# Structured async task cancellation (CancellationToken tree)
+tokio-util     = { version = "0.7", features = ["rt"] }
+
+# gRPC / protobuf
+tonic          = { version = "0.11", features = ["tls", "tls-roots"] }
+prost          = "0.12"
+prost-types    = "0.12"
+
+# HTTP (health endpoint, metrics scrape, REST fallback)
+axum           = { version = "0.7", features = ["http2", "macros"] }
+tower          = "0.4"
+tower-http     = { version = "0.5", features = ["trace", "timeout"] }
+
+# HTTP client — used by forwarder for JSON-over-HTTP upstream send
+reqwest        = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+
+# Serialisation
+serde          = { version = "1.0", features = ["derive"] }
+serde_json     = "1.0"
+
+# Base64 encoding (frame payload in forwarder JSON envelopes)
+base64         = "0.22"
+
+# Cryptography — Ed25519 signing
+ed25519-dalek  = { version = "2.1", features = ["rand_core"] }
+rand           = "0.8"
+sha2           = "0.10"
+
+# Persistence — SQLite store-and-forward queue
+rusqlite       = { version = "0.31", features = ["bundled"] }
+
+# Configuration
+config         = "0.14"
+
+# Logging / tracing
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Prometheus metrics
+prometheus = { version = "0.13", features = ["process"] }
+
+# Error handling
+anyhow = "1.0"
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# UUID for event IDs
+uuid = { version = "1.8", features = ["v4"] }
+
+# Hex encoding
+hex = "0.4"
+
+# Channel utilities
+async-channel = "2.2"
+
+# URL parsing (RTSP URL normalisation, IPv6, credential stripping)
+url = "2.5"
+
+# Future combinators (join_all used in graceful shutdown)
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+
+[build-dependencies]
+tonic-build = "0.11"
+
+[profile.release]
+opt-level   = 3
+lto         = true
+codegen-units = 1
+strip       = true

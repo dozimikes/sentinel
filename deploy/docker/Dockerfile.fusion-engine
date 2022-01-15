@@ -1,0 +1,14 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-fusion-engine ./cmd/fusion-engine
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/sentinel-fusion-engine /sentinel-fusion-engine
+EXPOSE 8080/tcp 9090/tcp
+ENTRYPOINT ["/sentinel-fusion-engine"]
+LABEL org.opencontainers.image.title="sentinel-fusion-engine" \
+      org.opencontainers.image.description="SENTINEL Fusion Engine - cross-zone fusion, Bayesian/D-S combination, knowledge graph writer"

@@ -1,0 +1,16 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-attestation-service ./cmd/attestation-service
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/sentinel-attestation-service /sentinel-attestation-service
+EXPOSE 8888/tcp 9090/tcp
+ENTRYPOINT ["/sentinel-attestation-service"]
+LABEL org.opencontainers.image.title="sentinel-attestation-service" \
+      org.opencontainers.image.description="SENTINEL Attestation Service - TPM quote verification, three-state verdict (GREEN|AMBER|RED), Veraison-compatible" \
+      org.opencontainers.image.vendor="survetic" \
+      org.opencontainers.image.source="https://github.com/survetic/sentinel"

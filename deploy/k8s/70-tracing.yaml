@@ -1,0 +1,282 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-jaeger
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: tracing
+    app: jaeger
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+        app.kubernetes.io/component: tracing
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "14269"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.59
+          imagePullPolicy: IfNotPresent
+          args:
+            - --memory.max-traces=100000
+            - --sampling.strategies-file=/etc/jaeger/sampling_strategies.json
+          env:
+            - name: COLLECTOR_OTLP_ENABLED
+              value: "true"
+            - name: SPAN_STORAGE_TYPE
+              value: memory
+            - name: MEMORY_MAX_TRACES
+              value: "100000"
+            - name: QUERY_BASE_PATH
+              value: /jaeger
+          ports:
+            - name: ui
+              containerPort: 16686
+              protocol: TCP
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: jaeger-http
+              containerPort: 14268
+              protocol: TCP
+            - name: admin
+              containerPort: 14269
+              protocol: TCP
+            - name: zk-compact
+              containerPort: 5775
+              protocol: UDP
+            - name: jaeger-thrift
+              containerPort: 6831
+              protocol: UDP
+            - name: jaeger-binary
+              containerPort: 6832
+              protocol: UDP
+          volumeMounts:
+            - name: jaeger-sampling
+              mountPath: /etc/jaeger
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 14269
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 14269
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: jaeger-sampling
+          configMap:
+            name: jaeger-sampling-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jaeger-sampling-config
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: tracing
+data:
+  sampling_strategies.json: |
+    {
+      "default_strategy": {
+        "type": "probabilistic",
+        "param": 1.0
+      },
+      "service_strategies": [
+        {
+          "service": "sentinel-analyst-api",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-fusion-engine",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-evidence-ledger",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-face-recognition",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-policy-enforcer",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-fleet-controller",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-attestation",
+          "type": "probabilistic",
+          "param": 1.0
+        },
+        {
+          "service": "sentinel-edge-node",
+          "type": "probabilistic",
+          "param": 0.5
+        },
+        {
+          "service": "sentinel-satellite-ingestor",
+          "type": "probabilistic",
+          "param": 0.5
+        }
+      ]
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sentinel-jaeger
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: tracing
+    app: jaeger
+spec:
+  selector:
+    app: jaeger
+  ports:
+    - name: ui
+      port: 16686
+      targetPort: 16686
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+    - name: jaeger-http
+      port: 14268
+      targetPort: 14268
+    - name: admin
+      port: 14269
+      targetPort: 14269
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jaeger-ui-ingress
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    app.kubernetes.io/component: tracing
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/auth-type: basic
+    nginx.ingress.kubernetes.io/auth-secret: jaeger-basic-auth
+    nginx.ingress.kubernetes.io/auth-realm: "SENTINEL Tracing Console — Restricted Access"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-SENTINEL-Clearance: SECRET // SOVEREIGN EYES ONLY";
+      proxy_set_header X-Forwarded-Proto $scheme;
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - sentinel.sovereign.ng
+      secretName: sentinel-tls
+  rules:
+    - host: sentinel.sovereign.ng
+      http:
+        paths:
+          - path: /jaeger(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: sentinel-jaeger
+                port:
+                  name: ui
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jaeger-np
+  namespace: sentinel
+spec:
+  podSelector:
+    matchLabels:
+      app: jaeger
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: sentinel
+      ports:
+        - port: 4317
+          protocol: TCP
+        - port: 4318
+          protocol: TCP
+        - port: 16686
+          protocol: TCP
+        - port: 14268
+          protocol: TCP
+        - port: 6831
+          protocol: UDP
+        - port: 6832
+          protocol: UDP
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: jaeger-metrics
+  namespace: sentinel
+  labels:
+    app.kubernetes.io/name: sentinel
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: jaeger
+  endpoints:
+    - port: admin
+      interval: 15s
+      path: /metrics

@@ -1,0 +1,85 @@
+syntax = "proto3";
+
+package sentinel.edge.v1;
+
+option go_package = "github.com/survetic/sentinel/pkg/api;api";
+
+import "common.proto";
+import "google/protobuf/timestamp.proto";
+
+enum ConnectivityState {
+  CONNECTIVITY_STATE_UNSPECIFIED = 0;
+  CONNECTIVITY_STATE_CONNECTED = 1;
+  CONNECTIVITY_STATE_DEGRADED = 2;
+  CONNECTIVITY_STATE_DISCONNECTED = 3;
+}
+
+enum QueueFlushMode {
+  QUEUE_FLUSH_MODE_UNSPECIFIED = 0;
+  QUEUE_FLUSH_MODE_PRIORITY_FIRST = 1;
+  QUEUE_FLUSH_MODE_CHRONOLOGICAL = 2;
+  QUEUE_FLUSH_MODE_LEDGER_ONLY = 3;
+}
+
+message DeviceStatus {
+  string device_id = 1;
+  ConnectivityState connectivity = 2;
+  sentinel.common.v1.TrustState trust_state = 3;
+  sentinel.common.v1.AttestationVerdict attestation = 4;
+  uint64 queue_depth = 5;
+  uint64 queue_bytes = 6;
+  double storage_free_pct = 7;
+  double inference_latency_ms_p50 = 8;
+  double inference_latency_ms_p99 = 9;
+  uint32 active_sensors = 10;
+  google.protobuf.Timestamp reported_at = 11;
+  string active_transport = 12;
+  double uplink_bps = 13;
+}
+
+message QueueFlushPolicy {
+  ConnectivityState min_connectivity = 1;
+  QueueFlushMode mode = 2;
+  int32 max_priority_bandwidth_pct = 3;
+  int64 max_batch_bytes = 4;
+}
+
+message DeviceCommand {
+  string command_id = 1;
+  string device_id = 2;
+  oneof command {
+    UpdateTrustSnapshot update_trust = 3;
+    SetFlushPolicy set_flush_policy = 4;
+    TriggerFlush trigger_flush = 5;
+    ModelDeployment deploy_model = 6;
+    RestartComponent restart = 7;
+  }
+  sentinel.common.v1.Signature signed_by = 8;
+  google.protobuf.Timestamp issued_at = 9;
+  google.protobuf.Timestamp expires_at = 10;
+}
+
+message UpdateTrustSnapshot {
+  sentinel.common.v1.TrustSnapshot snapshot = 1;
+}
+
+message SetFlushPolicy {
+  QueueFlushPolicy policy = 1;
+}
+
+message TriggerFlush {
+  QueueFlushMode mode = 1;
+  int64 max_bytes = 2;
+}
+
+message ModelDeployment {
+  string model_id = 1;
+  string model_version = 2;
+  sentinel.common.v1.HashRef artifact_hash = 3;
+  repeated string target_sensor_ids = 4;
+  string deployment_stage = 5;
+}
+
+message RestartComponent {
+  string component_name = 1;
+}

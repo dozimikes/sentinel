@@ -1,0 +1,18 @@
+FROM golang:1.22-alpine AS builder
+RUN apk add --no-cache make gcc musl-dev
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download || true
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o /out/sentinel-verifier ./cmd/sentinel-verifier
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=builder /out/sentinel-verifier /sentinel-verifier
+# Verifier runs as a one-shot CLI; mount evidence files via volume
+VOLUME ["/evidence"]
+ENTRYPOINT ["/sentinel-verifier"]
+CMD ["-file", "/evidence/envelope.json"]
+LABEL org.opencontainers.image.title="sentinel-verifier" \
+      org.opencontainers.image.description="SENTINEL Offline Verifier - standalone CLI for cryptographic verification of evidence envelopes without network access" \
+      org.opencontainers.image.vendor="survetic" \
+      org.opencontainers.image.source="https://github.com/survetic/sentinel"

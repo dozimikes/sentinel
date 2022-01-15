@@ -1,0 +1,64 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: sentinel-sovereign
+    environment: dev
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
+
+  - job_name: sentinel-analyst-api
+    static_configs:
+      - targets: [sentinel-analyst-api:9090]
+    metrics_path: /metrics
+    scrape_interval: 10s
+
+  - job_name: sentinel-fusion-engine
+    static_configs:
+      - targets: [sentinel-fusion-engine:9090]
+    metrics_path: /metrics
+
+  - job_name: sentinel-evidence-ledger
+    static_configs:
+      - targets: [sentinel-evidence-ledger:9090]
+    metrics_path: /metrics
+
+  - job_name: sentinel-fleet-controller
+    static_configs:
+      - targets: [sentinel-fleet-controller:9090]
+    metrics_path: /metrics
+
+  - job_name: sentinel-attestation
+    static_configs:
+      - targets: [sentinel-attestation:9090]
+    metrics_path: /metrics
+
+  - job_name: sentinel-policy-enforcer
+    static_configs:
+      - targets: [sentinel-policy-enforcer:9090]
+    metrics_path: /metrics
+
+  - job_name: sentinel-opa
+    static_configs:
+      - targets: [sentinel-opa:8181]
+    metrics_path: /metrics
+
+  - job_name: sentinel-redpanda
+    static_configs:
+      - targets: [sentinel-redpanda:9644]
+    metrics_path: /metrics
+
+  - job_name: sentinel-postgres
+    static_configs:
+      - targets: [sentinel-postgres-exporter:9187]

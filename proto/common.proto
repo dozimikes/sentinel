@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+package sentinel.common.v1;
+
+option go_package = "github.com/survetic/sentinel/pkg/api;api";
+
+import "google/protobuf/timestamp.proto";
+
+enum ProvenanceGrade {
+  PROVENANCE_GRADE_UNSPECIFIED = 0;
+  PROVENANCE_GRADE_P0 = 1;
+  PROVENANCE_GRADE_P1 = 2;
+  PROVENANCE_GRADE_P2 = 3;
+  PROVENANCE_GRADE_P3 = 4;
+  PROVENANCE_GRADE_P4 = 5;
+}
+
+message Provenance {
+  ProvenanceGrade grade = 1;
+  string sensor_id = 2;
+  string device_id = 3;
+  google.protobuf.Timestamp captured_at = 4;
+  string trace_id = 5;
+  bool synthetic = 6;
+  string geographic_wkt = 7;
+  map<string, string> metadata = 8;
+}
+
+enum AttestationVerdict {
+  ATTESTATION_VERDICT_UNSPECIFIED = 0;
+  ATTESTATION_VERDICT_GREEN = 1;
+  ATTESTATION_VERDICT_AMBER = 2;
+  ATTESTATION_VERDICT_RED = 3;
+}
+
+message AttestationReport {
+  string device_id = 1;
+  AttestationVerdict verdict = 2;
+  repeated string amber_reasons = 3;
+  repeated string red_reasons = 4;
+  google.protobuf.Timestamp attested_at = 5;
+  string nonce = 6;
+  bytes platform_pcr0 = 7;
+  bytes signed_quote = 8;
+}
+
+enum TrustState {
+  TRUST_STATE_UNSPECIFIED = 0;
+  TRUST_STATE_FRESH = 1;
+  TRUST_STATE_STALE = 2;
+  TRUST_STATE_EXPIRED = 3;
+  TRUST_STATE_REVOKED = 4;
+}
+
+message TrustSnapshot {
+  bytes signature = 1;
+  google.protobuf.Timestamp signed_at = 2;
+  google.protobuf.Timestamp valid_until = 3;
+  repeated TrustEntry entries = 4;
+}
+
+message TrustEntry {
+  string subject_id = 1;
+  TrustState state = 2;
+  google.protobuf.Timestamp state_changed_at = 3;
+  string reason_code = 4;
+}
+
+message Uncertainty {
+  double confidence = 1;
+  double aleatoric = 2;
+  double epistemic = 3;
+  double calibration_error = 4;
+  int32 sample_count = 5;
+}
+
+message GeoPoint {
+  double latitude = 1;
+  double longitude = 2;
+  double altitude_meters = 3;
+  double hpe_meters = 4;
+  double vpe_meters = 5;
+}
+
+message Signature {
+  string algorithm_suite = 1;
+  bytes public_key_id = 2;
+  bytes signature = 3;
+  google.protobuf.Timestamp signed_at = 4;
+}
+
+message HashRef {
+  string algorithm = 1;
+  bytes digest = 2;
+}
