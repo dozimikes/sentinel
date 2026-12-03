@@ -1,262 +1,31 @@
-# ============================================================
-#  SENTINEL — Project .gitignore
-#  Covers: Go, Rust/Tauri, Node/React/Vite, OS artefacts,
-#          IDE files, secrets, compiled binaries, certs/keys
-# ============================================================
+# Rust build artifacts
+target/
+**/target/
 
+# Debug files
+*.pdb
+*.rlib
 
-# ────────────────────────────────────────────────────────────
-# Go — binaries, build cache, test artefacts
-# ────────────────────────────────────────────────────────────
-# Compiled binaries (all platforms)
-/bin/
-/build/
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# Incremental compilation
+**/incremental/
 
-# Go test binaries and cover profiles
-*.test
-*.out
-coverage.txt
-coverage.html
-
-# Go workspace & module download cache (keep go.sum committed)
-go/pkg/
-vendor/
-
-# Air (hot-reload) tmp dir
-tmp/
-
-
-# ────────────────────────────────────────────────────────────
-# Rust / Tauri build artefacts
-# ────────────────────────────────────────────────────────────
-web/src-tauri/target/
-# Tauri bundled installer output (generated; not source)
-web/src-tauri/WixTools/
-# Cargo lock for library crates — keep for binary crates
-# (uncomment next line only if this becomes a library)
-# web/src-tauri/Cargo.lock
-
-
-# ────────────────────────────────────────────────────────────
-# Node / React / Vite / npm
-# ────────────────────────────────────────────────────────────
-web/node_modules/
-web/dist/
-web/.vite/
-web/dist-ssr/
-web/*.local
-
-# npm / yarn debug logs
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# Parcel cache
-.cache/
-.parcel-cache/
-
-
-# ────────────────────────────────────────────────────────────
-# Secrets, Keys & Certificates  ← CRITICAL
-# ────────────────────────────────────────────────────────────
-# Never commit private keys, certificates, or seed material
-*.pem
-*.key
-*.p12
-*.pfx
-*.jks
-*.keystore
-*.crt
-*.cer
-*.der
-*.p7b
-*.csr
-*.srl
-
-# Ed25519 / PQC key material
-*_private.key
-*_signing.key
-*.seed
-*.mnemonic
-
-# Attestation & TPM blobs
-*.pcr
-*.tpm
-*.quote
-*.nonce.bin
-
-# Environment files with secrets
+# Environment variables
 .env
-.env.*
-!.env.example
-!.env.template
 
-# Rego policy bundles that embed secrets (keep .rego source)
-*.bundle.tar.gz
-
-
-# ────────────────────────────────────────────────────────────
-# Evidence, Telemetry & Media artefacts (operational data)
-# ────────────────────────────────────────────────────────────
-# Raw satellite / sensor evidence envelopes
-*.geotiff
-*.tiff
-*.tif
-*.jp2
-*.nitf
-*.ntf
-*.cphd
-
-# Evidence envelope JSON dumps  (contain classified payload)
-evidence_dumps/
-orbital_passes/
-frame_captures/
-
-# Hash chain databases
-*.chain.db
-*.ledger.db
-hashchain/
-ledger/
-
-# OPA compiled policy bundles
-*.rego.bundle
-policy_cache/
-
-
-# ────────────────────────────────────────────────────────────
-# IDE & Editor
-# ────────────────────────────────────────────────────────────
-# VS Code (keep recommended extensions list)
-.vscode/*
-!.vscode/extensions.json
-!.vscode/settings.json.example
-
-# JetBrains / GoLand / CLion
+# IDE
+.vscode/
 .idea/
-*.iml
-*.iws
-*.ipr
-out/
-
-# Vim / Neovim
 *.swp
 *.swo
 *~
-.netrwhist
 
-# Emacs
-\#*\#
-.\#*
-
-# Sublime Text
-*.sublime-project
-*.sublime-workspace
-
-
-# ────────────────────────────────────────────────────────────
-# OS generated files
-# ────────────────────────────────────────────────────────────
-# macOS
+# OS
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-.AppleDouble
-.LSOverride
-Icon\r
-
-# Windows
 Thumbs.db
-Thumbs.db:encryptable
-ehthumbs.db
-ehthumbs_vista.db
-Desktop.ini
-$RECYCLE.BIN/
-*.lnk
-*.stackdump
 
-# Linux
-.fuse_hidden*
-.directory
-.Trash-*
-.nfs*
-
-
-# ────────────────────────────────────────────────────────────
-# Docker & container runtime
-# ────────────────────────────────────────────────────────────
-# Ignore local overrides but keep base compose files
-docker-compose.override.yml
-.docker/
-
-# Container data volumes
-volumes/
-pgdata/
-redisdata/
-
-
-# ────────────────────────────────────────────────────────────
-# Logs & runtime state
-# ────────────────────────────────────────────────────────────
+# Logs
 *.log
-logs/
-*.pid
-*.seed
-*.pid.lock
-crash.log
-crash.*.log
 
-# Profiling outputs
-*.prof
-*.pprof
-*.trace
-cpu.out
-mem.out
-block.out
-mutex.out
-
-
-# ────────────────────────────────────────────────────────────
-# Test & Coverage artefacts
-# ────────────────────────────────────────────────────────────
-/testdata/output/
-__snapshots__/
-.nyc_output/
-coverage/
-*.lcov
-report.xml
-junit.xml
-
-
-# ────────────────────────────────────────────────────────────
-# Tauri-generated icons (regenerated from source via tauri icon)
-# ────────────────────────────────────────────────────────────
-web/src-tauri/icons/*.png
-web/src-tauri/icons/*.icns
-web/src-tauri/icons/*.ico
-
-
-# ────────────────────────────────────────────────────────────
-# Miscellaneous build / tooling artefacts
-# ────────────────────────────────────────────────────────────
-# Buf (protobuf) generated code
-gen/
-
-# golangci-lint cache
-.golangci-cache/
-
-# Benchmark results
-bench_results/
-
-# Fuzz corpus (keep seeds; ignore generated)
-testdata/fuzz/**/corpus/
-
-# ko (container builder) cache
-.ko/
+# Dependencies
+node_modules/
+vendor/
