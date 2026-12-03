@@ -29,3 +29,7 @@ Thumbs.db
 # Dependencies
 node_modules/
 vendor/
+
+# Build output
+web/dist/
+dist/
